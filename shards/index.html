@@ -15,16 +15,26 @@
   body{background:var(--bg);color:var(--txt);font-family:var(--mono);
     display:flex;flex-direction:column;align-items:center;overflow:hidden;
     -webkit-user-select:none;user-select:none;touch-action:none}
-  .top{width:100%;max-width:960px;display:flex;align-items:baseline;gap:16px;padding:9px 14px}
+  /* floating HUD overlaid on the canvas */
+  .top{position:absolute;top:8px;left:0;width:100%;display:flex;align-items:baseline;gap:16px;
+    padding:6px 14px;z-index:3;pointer-events:none;
+    text-shadow:0 1px 5px rgba(0,0,0,.85),0 0 2px rgba(0,0,0,.7)}
   .brand{font-weight:700;letter-spacing:5px;color:var(--gold);font-size:14px}
-  .brand small{color:#3f485e;letter-spacing:2px;font-size:8px;display:block}
+  .brand small{color:#7684a0;letter-spacing:2px;font-size:8px;display:block}
   .hud{margin-left:auto;display:flex;gap:16px;font-size:12px}
-  .hud .k{color:#4f5870;font-size:8px;letter-spacing:2px;display:block;text-transform:uppercase}
+  .hud .k{color:#8492ac;font-size:8px;letter-spacing:2px;display:block;text-transform:uppercase}
   .hud .v{font-size:16px}
-  .v.kills{color:var(--coral)} .v.time{color:var(--cyan)} .v.lvl{color:var(--gold)}
-  .xpwrap{width:100%;max-width:960px;height:4px;background:#141a2b}
+  .v.stg{color:var(--violet)} .v.kills{color:var(--coral)} .v.time{color:var(--cyan)} .v.lvl{color:var(--gold)}
+  .xpwrap{position:absolute;top:0;left:0;width:100%;height:4px;background:rgba(20,26,43,.65);z-index:4}
   .xpbar{height:100%;background:var(--gold);width:0%;transition:width .12s}
   .stage{position:relative;width:100%;max-width:960px;flex:1;min-height:0}
+  .stage-banner{position:absolute;left:50%;top:32%;transform:translate(-50%,-50%);text-align:center;
+    color:var(--cyan);font-weight:700;letter-spacing:6px;font-size:26px;opacity:0;pointer-events:none;z-index:4;
+    text-shadow:0 2px 14px rgba(0,0,0,.75)}
+  .stage-banner small{display:block;color:var(--gold);letter-spacing:4px;font-size:12px;margin-top:9px}
+  .stage-banner.show{animation:sbg 2.2s ease-out}
+  @keyframes sbg{0%{opacity:0;transform:translate(-50%,-50%) scale(.82)}
+    14%{opacity:1;transform:translate(-50%,-50%) scale(1)}75%{opacity:1}100%{opacity:0;transform:translate(-50%,-60%)}}
   canvas{display:block;width:100%;height:100%;background:var(--bg)}
   .overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
     background:rgba(11,15,26,.85);backdrop-filter:blur(2px)}
@@ -73,18 +83,20 @@
 </style>
 </head>
 <body>
-  <div class="top">
-    <div class="brand">파편<small>SHARDS // ARENA</small></div>
-    <div class="hud">
-      <div><span class="k">처치</span><span class="v kills" id="h-kills">0</span></div>
-      <div><span class="k">생존</span><span class="v time" id="h-time">0s</span></div>
-      <div><span class="k">레벨</span><span class="v lvl" id="h-lvl">1</span></div>
-    </div>
-  </div>
-  <div class="xpwrap"><div class="xpbar" id="xpbar"></div></div>
   <div class="stage">
     <canvas id="c"></canvas>
+    <div class="xpwrap"><div class="xpbar" id="xpbar"></div></div>
+    <div class="top">
+      <div class="brand">파편<small>SHARDS // ARENA</small></div>
+      <div class="hud">
+        <div><span class="k">스테이지</span><span class="v stg" id="h-stage">1</span></div>
+        <div><span class="k">처치</span><span class="v kills" id="h-kills">0</span></div>
+        <div><span class="k">생존</span><span class="v time" id="h-time">0s</span></div>
+        <div><span class="k">레벨</span><span class="v lvl" id="h-lvl">1</span></div>
+      </div>
+    </div>
     <div class="up" id="up"></div>
+    <div class="stage-banner" id="sb"></div>
     <div class="boss-warn" id="bw">⚠ 보스 접근 ⚠</div>
     <div class="mob" id="mob">
       <div class="reloadbtn" id="reloadbtn">↺</div>
@@ -97,7 +109,8 @@
 "use strict";
 (function(){
   const cv=document.getElementById("c"), ctx=cv.getContext("2d");
-  const ov=document.getElementById("ov"), upEl=document.getElementById("up"), bwEl=document.getElementById("bw");
+  const ov=document.getElementById("ov"), upEl=document.getElementById("up"), bwEl=document.getElementById("bw"),
+        sbEl=document.getElementById("sb");
   let W=0,H=0,DPR=1;
   function resize(){
     const r=cv.getBoundingClientRect();
@@ -160,6 +173,38 @@
   const dist2=(a,b)=>{const dx=a.x-b.x,dy=a.y-b.y;return dx*dx+dy*dy;};
   const hyp=(x,y)=>Math.hypot(x,y);
 
+  // ---- stage design: each stage has a distinct enemy roster and rising difficulty ----
+  // rate = spawn density, hp/spd = enemy stat multipliers, dur = stage length (s), boss = boss climax
+  const STAGES=[
+    {n:"침투",     pool:["chaser","chaser"],                                             rate:1.00, hp:1.00, spd:1.00, dur:22, boss:false},
+    {n:"교전",     pool:["chaser","chaser","shooter"],                                   rate:1.08, hp:1.08, spd:1.04, dur:26, boss:false},
+    {n:"저격전",   pool:["chaser","shooter","sniper"],                                   rate:1.16, hp:1.15, spd:1.07, dur:28, boss:false},
+    {n:"군단",     pool:["chaser","swarm","swarm","shooter"],                            rate:1.26, hp:1.20, spd:1.10, dur:28, boss:true },
+    {n:"분열체",   pool:["shooter","splitter","splitter","sniper"],                      rate:1.32, hp:1.28, spd:1.12, dur:30, boss:false},
+    {n:"중장갑",   pool:["tank","shooter","chaser","sniper"],                            rate:1.38, hp:1.38, spd:1.14, dur:32, boss:false},
+    {n:"초토화",   pool:["bomber","swarm","splitter","shooter"],                         rate:1.46, hp:1.48, spd:1.18, dur:32, boss:true },
+    {n:"총력전",   pool:["chaser","shooter","sniper","tank","splitter","bomber","swarm"],rate:1.56, hp:1.62, spd:1.22, dur:38, boss:true },
+  ];
+  function stageDef(idx){ // 0-based; endless escalation past the last defined stage
+    if(idx<STAGES.length) return STAGES[idx];
+    const base=STAGES[STAGES.length-1], e=idx-STAGES.length+1;
+    return {n:"심연-"+e, pool:base.pool, rate:base.rate+e*0.08, hp:base.hp+e*0.16,
+            spd:Math.min(1.7,base.spd+e*0.04), dur:36, boss:e%2===1};
+  }
+  function showStageBanner(n,name){
+    sbEl.innerHTML="STAGE "+n+"<small>"+name+"</small>";
+    sbEl.classList.remove("show");void sbEl.offsetWidth;sbEl.classList.add("show");
+  }
+  function warnBoss(){ bwEl.classList.remove("show");void bwEl.offsetWidth;bwEl.classList.add("show"); }
+  function advanceStage(){
+    S.stage++;
+    const d=stageDef(S.stage-1);
+    S.curStage=d; S.stageDur=d.dur; S.stageT=0;
+    showStageBanner(S.stage,d.n);
+    if(d.boss){ warnBoss(); S.bossPending=1.9; }
+    updateHud();
+  }
+
   function newGame(){
     S={
       player:{x:W/2,y:H/2,vx:0,vy:0,r:13,hp:6,maxHp:6,ang:0,flash:0,iframe:0,recoil:0,
@@ -168,7 +213,7 @@
         magMax:6, mag:6, reload:0, reloadTime:1.1, rapidT:0, shieldT:0},
       bots:[], bullets:[], ebullets:[], missiles:[], parts:[], orbs:[],
       kills:0, level:1, xp:0, xpNext:4, time:0, spawnT:0, threat:0,
-      bossT:55, bossActive:false,
+      stage:1, stageT:0, stageDur:STAGES[0].dur, curStage:STAGES[0], bossActive:false, bossPending:0,
     };
     for(let i=0;i<3;i++) spawnBot("chaser");
     shake=0;hurtFlash=0;pendingLevels=0;
@@ -188,6 +233,14 @@
   }
   function spawnBot(type,at){
     const th=S?S.threat:0, st=botStats(type,th);
+    // apply the current stage's difficulty multipliers
+    const cs=S&&S.curStage;
+    if(cs){
+      st.hp=Math.max(1,Math.round(st.hp*cs.hp));
+      st.speed=st.speed*cs.spd;
+      if(st.bulletSpd)st.bulletSpd=st.bulletSpd*Math.min(1.35,cs.spd);
+      if(st.fireEvery)st.fireEvery=Math.max(0.5,st.fireEvery/Math.min(1.5,cs.rate));
+    }
     let x,y;
     if(at){x=at.x;y=at.y;}
     else{const e=rint(0,3);
@@ -223,13 +276,7 @@
   function screenShake(a){shake=Math.min(24,shake+a);}
 
   function pickType(){
-    const th=S.threat, pool=["chaser","chaser"];
-    if(th>2)pool.push("shooter","shooter");
-    if(th>3)pool.push("sniper");
-    if(th>4)pool.push("swarm");
-    if(th>5)pool.push("splitter");
-    if(th>6)pool.push("tank");
-    if(th>7)pool.push("bomber");
+    const pool=S.curStage.pool;
     return pool[rint(0,pool.length-1)];
   }
 
@@ -237,13 +284,15 @@
     const p=S.player;
     S.time+=dt; S.spawnT+=dt; S.threat=S.time/13;
 
-    if(!S.bossActive){ S.bossT-=dt;
-      if(S.bossT<=1.8 && S.bossT>1.8-dt){ bwEl.classList.remove("show");void bwEl.offsetWidth;bwEl.classList.add("show"); }
-      if(S.bossT<=0){ spawnBot("boss"); S.bossActive=true; S.bossT=62; }
-    }
+    // stage progression + boss climaxes
+    S.stageT+=dt;
+    if(S.bossPending>0){ S.bossPending-=dt; if(S.bossPending<=0 && !S.bossActive){ spawnBot("boss"); S.bossActive=true; } }
+    if(S.stageT>=S.stageDur && !S.bossActive && S.bossPending<=0){ advanceStage(); }
 
-    const target=Math.min(24,4+Math.floor(S.time/6));
-    if(S.bots.length<target && S.spawnT>Math.max(0.3,1.1-S.threat*0.04)){
+    const cs=S.curStage;
+    const target=Math.min(32,4+Math.floor(S.time/6)+S.stage*2);
+    const interval=Math.max(0.2,(1.1-S.threat*0.04)/cs.rate);
+    if(S.bots.length<target && S.spawnT>interval){
       S.spawnT=0; const t=pickType();
       if(t==="swarm"){ const k=rint(2,3); for(let i=0;i<k;i++) spawnBot("swarm"); }
       else spawnBot(t);
@@ -434,6 +483,7 @@
   }
 
   function updateHud(){
+    document.getElementById("h-stage").textContent=S.stage;
     document.getElementById("h-kills").textContent=S.kills;
     document.getElementById("h-time").textContent=Math.floor(S.time)+"s";
     document.getElementById("h-lvl").textContent=S.level;
@@ -550,6 +600,7 @@
       '<p>사방에서 몰려오는 적을 <b>피하며</b> 버텨라. 처치하면 레벨업, 레벨업하면 <b>무기를 강화</b>한다.</p>'+
       '<div class="keys"><span><b>마우스</b> 이동</span><span><b>클릭/스페이스</b> 발사</span><span><b>자동</b> 조준</span></div>'+
       '<p style="color:#3f485e">탄창을 다 쓰면 자동 재장전 — 그 사이엔 못 쏜다. 언제 비우고 언제 아낄지가 관건. (WASD 이동 가능)</p>'+
+      '<p style="color:#7684a0">스테이지가 오를수록 새로운 적과 <b>보스</b>가 등장하고 난이도가 계속 상승한다.</p>'+
       '<button class="go" id="btn-start">시작</button></div>';
     document.getElementById("btn-start").onclick=start;
   }
@@ -557,12 +608,12 @@
     running=false;ov.className="overlay";
     ov.innerHTML='<div class="panel"><h1 class="dead">격추됨</h1><div class="sub">RUN OVER</div>'+
       '<div class="bigscore">'+S.kills+' 처치</div>'+
-      '<p>생존 <b>'+Math.floor(S.time)+'초</b> · 레벨 <b>'+S.level+'</b></p>'+
-      '<p style="color:#3f485e">'+(S.kills<12?'계속 움직여라 — 멈추면 둘러싸인다.':S.kills<40?'좋은 흐름. 관통·유도 조합을 노려봐.':'깊이 들어갔다.')+'</p>'+
+      '<p>스테이지 <b>'+S.stage+'</b> · 생존 <b>'+Math.floor(S.time)+'초</b> · 레벨 <b>'+S.level+'</b></p>'+
+      '<p style="color:#3f485e">'+(S.stage<3?'계속 움직여라 — 멈추면 둘러싸인다.':S.stage<6?'좋은 흐름. 관통·유도 조합을 노려봐.':'깊이 들어갔다.')+'</p>'+
       '<button class="go" id="btn-restart">다시</button></div>';
     document.getElementById("btn-restart").onclick=start;
   }
-  function start(){resize();newGame();ov.className="overlay hide";picking=false;running=true;last=0;updateHud();}
+  function start(){resize();newGame();ov.className="overlay hide";picking=false;running=true;last=0;updateHud();showStageBanner(1,STAGES[0].n);}
 
   resize();showIntro();requestAnimationFrame(frame);
 })();
