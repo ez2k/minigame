@@ -112,17 +112,31 @@
   cv.addEventListener("mousemove",e=>{const r=cv.getBoundingClientRect();mouse.x=e.clientX-r.left;mouse.y=e.clientY-r.top;});
   cv.addEventListener("mousedown",e=>{if(e.button===0)fire.held=true;});
   addEventListener("mouseup",e=>{if(e.button===0)fire.held=false;});
-  // touch-to-move: dragging on the canvas steers the ship toward the finger
-  let touchActive=false;
+  // floating joystick: touch anywhere on the canvas, drag from that anchor to steer
+  const stick={active:false,ox:0,oy:0,cx:0,cy:0,dx:0,dy:0,mag:0};
+  const STICK_R=54;
+  function stickSet(t){
+    const r=cv.getBoundingClientRect();
+    const x=t.clientX-r.left, y=t.clientY-r.top;
+    let dx=x-stick.ox, dy=y-stick.oy, d=Math.hypot(dx,dy);
+    const cl=Math.min(d,STICK_R);
+    if(d>0){stick.dx=dx/d;stick.dy=dy/d;}else{stick.dx=0;stick.dy=0;}
+    stick.cx=stick.ox+stick.dx*cl; stick.cy=stick.oy+stick.dy*cl; stick.mag=cl/STICK_R;
+  }
   function canvasTouch(e){
     let t=null;
     for(const c of e.touches){ if(c.target===cv){ t=c; break; } }
     if(!t){ for(const c of e.changedTouches){ if(c.target===cv){ t=c; break; } } }
     if(!t) return;
     const r=cv.getBoundingClientRect();
-    mouse.x=t.clientX-r.left; mouse.y=t.clientY-r.top; touchActive=true;
+    if(!stick.active){ stick.active=true; stick.ox=t.clientX-r.left; stick.oy=t.clientY-r.top; }
+    stickSet(t);
   }
-  function canvasTouchEnd(e){ let any=false; for(const c of e.touches){ if(c.target===cv){ any=true; break; } } if(!any) touchActive=false; }
+  function canvasTouchEnd(e){
+    let rem=null; for(const c of e.touches){ if(c.target===cv){ rem=c; break; } }
+    if(rem){ const r=cv.getBoundingClientRect(); stick.ox=rem.clientX-r.left; stick.oy=rem.clientY-r.top; stickSet(rem); }
+    else { stick.active=false; stick.mag=0; }
+  }
   cv.addEventListener("touchstart",e=>{e.preventDefault();canvasTouch(e);},{passive:false});
   cv.addEventListener("touchmove",e=>{e.preventDefault();canvasTouch(e);},{passive:false});
   cv.addEventListener("touchend",canvasTouchEnd,{passive:false});
@@ -240,7 +254,8 @@
     const kx=(keys["d"]||keys["arrowright"]?1:0)-(keys["a"]||keys["arrowleft"]?1:0);
     const ky=(keys["s"]||keys["arrowdown"]?1:0)-(keys["w"]||keys["arrowup"]?1:0);
     if(kx||ky){const km=hyp(kx,ky);ax=kx/km;ay=ky/km;}
-    else if(!mobileOn || touchActive){const dx=mouse.x-p.x,dy=mouse.y-p.y,dm=hyp(dx,dy);
+    else if(mobileOn){ if(stick.active&&stick.mag>0.12){ax=stick.dx;ay=stick.dy;cap=p.speed*Math.min(1,stick.mag/0.9);} }
+    else {const dx=mouse.x-p.x,dy=mouse.y-p.y,dm=hyp(dx,dy);
       if(dm>6){ax=dx/dm;ay=dy/dm;cap=Math.min(p.speed,dm*7);}}
     p.vx+=ax*2600*dt;p.vy+=ay*2600*dt;
     const fr=Math.pow(0.0016,dt);p.vx*=fr;p.vy*=fr;
@@ -501,6 +516,16 @@
       if(p.shieldT>0){ctx.fillStyle="#ffe08a";ctx.fillText("◇ 실드 "+p.shieldT.toFixed(1)+"s",14,yy);yy-=15;}
       if(p.rapidT>0){ctx.fillStyle="#5fe6d0";ctx.fillText("» 연사부스트 "+p.rapidT.toFixed(1)+"s",14,yy);yy-=15;}
     })();
+
+    // floating joystick visual
+    if(stick.active){
+      ctx.strokeStyle="rgba(95,230,208,.30)";ctx.lineWidth=2;
+      ctx.beginPath();ctx.arc(stick.ox,stick.oy,STICK_R,0,6.29);ctx.stroke();
+      ctx.fillStyle="rgba(95,230,208,.22)";
+      ctx.beginPath();ctx.arc(stick.cx,stick.cy,22,0,6.29);ctx.fill();
+      ctx.strokeStyle="rgba(95,230,208,.7)";
+      ctx.beginPath();ctx.arc(stick.cx,stick.cy,22,0,6.29);ctx.stroke();
+    }
 
     if(hurtFlash>0){ctx.save();const g=ctx.createRadialGradient(W/2,H/2,H*0.3,W/2,H/2,H*0.75);
       g.addColorStop(0,"rgba(255,60,60,0)");g.addColorStop(1,"rgba(255,40,40,"+(0.5*hurtFlash)+")");
