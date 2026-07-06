@@ -1,0 +1,14 @@
+{
+  "name": "shards-server",
+  "version": "1.0.0",
+  "description": "Dedicated multiplayer server for SHARDS (파편)",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
